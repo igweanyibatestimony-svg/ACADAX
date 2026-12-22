@@ -19,7 +19,7 @@
       "package": "com.acadax.student"
     },
     "web": {
-      "output": "server",
+      "output": "static",
       "favicon": "./assets/images/logo.png"
     },
     "plugins": [
@@ -35,7 +35,8 @@
     ],
     "experiments": {
       "typedRoutes": true,
-      "reactCompiler": true
+      "reactCompiler": true,
+      "baseUrl": "/ACADAX"
     }
   }
 }
