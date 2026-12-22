@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, View, Pressable } from "react-native";
+import { ScrollView, StyleSheet, Text, View, Pressable, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useTheme } from "@/theme";
@@ -15,23 +15,36 @@ import { StatsBar } from "@/features/study-planner/components/StatsBar";
 
 type ViewMode = "daily" | "weekly" | "all";
 
+function toLocalDateString(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function getToday(): string {
-  return new Date().toISOString().slice(0, 10);
+  return toLocalDateString(new Date());
 }
 
 function getWeekStart(dateStr: string): string {
-  const d = new Date(dateStr + "T00:00:00");
+  const d = new Date(`${dateStr}T00:00:00`);
   const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   d.setDate(d.getDate() + diff);
-  return d.toISOString().slice(0, 10);
+  return toLocalDateString(d);
 }
 
 export default function PlannerScreen() {
   const { colors, spacing, typography, radius } = useTheme();
   const { courses } = useStudent();
-  const { tasks, addTask, deleteTask, markCompleted, markPending } =
-    useStudyPlanner();
+  const {
+    tasks,
+    isHydrated,
+    addTask,
+    deleteTask,
+    markCompleted,
+    markPending,
+  } = useStudyPlanner();
 
   const [showForm, setShowForm] = useState(false);
   const [mode, setMode] = useState<ViewMode>("daily");
@@ -44,22 +57,43 @@ export default function PlannerScreen() {
       if (a.scheduledDate !== b.scheduledDate) {
         return a.scheduledDate < b.scheduledDate ? -1 : 1;
       }
-      return a.createdAt < b.createdAt ? -1 : 1;
+      return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
     });
   }, [tasks]);
 
   const handleToggle = (id: string) => {
-    const t = tasks.find((x) => x.id === id);
-    if (!t) return;
-    if (t.status === "completed") markPending(id);
+    const task = tasks.find((item) => item.id === id);
+    if (!task) return;
+    if (task.status === "completed") markPending(id);
     else markCompleted(id);
   };
 
-  const MODES: { key: ViewMode; label: string }[] = [
+  const modes: { key: ViewMode; label: string }[] = [
     { key: "daily", label: "Today" },
     { key: "weekly", label: "Week" },
     { key: "all", label: "All" },
   ];
+
+  if (!isHydrated) {
+    return (
+      <SafeAreaView
+        style={[
+          styles.safe,
+          {
+            backgroundColor: colors.background,
+            alignItems: "center",
+            justifyContent: "center",
+          },
+        ]}
+        edges={["top"]}
+      >
+        <ActivityIndicator color={colors.primary} />
+        <Text style={[typography.small, { color: colors.textMuted, marginTop: spacing.sm }]}>
+          Loading your study plan…
+        </Text>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView
@@ -70,7 +104,6 @@ export default function PlannerScreen() {
         contentContainerStyle={[styles.scroll, { padding: spacing.lg }]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
         <View
           style={{
             flexDirection: "row",
@@ -91,7 +124,7 @@ export default function PlannerScreen() {
             </Text>
           </View>
           <Pressable
-            onPress={() => setShowForm((s) => !s)}
+            onPress={() => setShowForm((current) => !current)}
             style={{
               width: 44,
               height: 44,
@@ -111,17 +144,14 @@ export default function PlannerScreen() {
           </Pressable>
         </View>
 
-        {/* No courses notice */}
         {courses.length === 0 ? (
           <View style={{ marginBottom: spacing.lg }}>
             <CourseRequiredNotice />
           </View>
         ) : null}
 
-        {/* Stats */}
         <StatsBar tasks={tasks} />
 
-        {/* View mode toggle */}
         <View
           style={{
             flexDirection: "row",
@@ -134,12 +164,12 @@ export default function PlannerScreen() {
             borderColor: colors.border,
           }}
         >
-          {MODES.map((m) => {
-            const selected = mode === m.key;
+          {modes.map((item) => {
+            const selected = mode === item.key;
             return (
               <Pressable
-                key={m.key}
-                onPress={() => setMode(m.key)}
+                key={item.key}
+                onPress={() => setMode(item.key)}
                 style={{
                   flex: 1,
                   paddingVertical: spacing.sm,
@@ -157,14 +187,13 @@ export default function PlannerScreen() {
                     },
                   ]}
                 >
-                  {m.label}
+                  {item.label}
                 </Text>
               </Pressable>
             );
           })}
         </View>
 
-        {/* Task form */}
         {showForm && courses.length > 0 ? (
           <TaskForm
             courses={courses}
@@ -177,7 +206,6 @@ export default function PlannerScreen() {
           />
         ) : null}
 
-        {/* View content */}
         {mode === "daily" ? (
           <DailyView
             tasks={tasks}
@@ -192,24 +220,22 @@ export default function PlannerScreen() {
             onToggleComplete={handleToggle}
             onDelete={deleteTask}
           />
+        ) : sortedAllTasks.filter((task) => task.status !== "cancelled").length === 0 ? (
+          <EmptyState
+            title="No study tasks yet"
+            subtitle="Tap the + button to plan your first study session."
+          />
         ) : (
-          <>
-            {sortedAllTasks.length === 0 ? (
-              <EmptyState
-                title="No study tasks yet"
-                subtitle="Tap the + button to plan your first study session."
+          sortedAllTasks
+            .filter((task) => task.status !== "cancelled")
+            .map((task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                onToggleComplete={handleToggle}
+                onDelete={deleteTask}
               />
-            ) : (
-              sortedAllTasks.map((task) => (
-                <TaskCard
-                  key={task.id}
-                  task={task}
-                  onToggleComplete={handleToggle}
-                  onDelete={deleteTask}
-                />
-              ))
-            )}
-          </>
+            ))
         )}
       </ScrollView>
     </SafeAreaView>
