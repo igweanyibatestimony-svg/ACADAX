@@ -3,6 +3,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -39,6 +40,10 @@ const StudyPlannerContext = createContext<
   StudyPlannerContextValue | undefined
 >(undefined);
 
+type PlannerStateUpdater = (
+  current: StudyPlannerState
+) => StudyPlannerState;
+
 export function StudyPlannerProvider({
   children,
 }: {
@@ -47,12 +52,14 @@ export function StudyPlannerProvider({
   const [state, setState] = useState<StudyPlannerState>(
     createEmptyStudyPlannerState
   );
+  const stateRef = useRef(state);
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
     let active = true;
     loadStudyPlanner().then((loaded) => {
       if (active) {
+        stateRef.current = loaded;
         setState(loaded);
         setIsHydrated(true);
       }
@@ -62,7 +69,13 @@ export function StudyPlannerProvider({
     };
   }, []);
 
-  const update = (next: StudyPlannerState) => {
+  // Mutations always read the latest state, not the snapshot from the render
+  // that created the callback. This prevents quick consecutive task changes
+  // from silently replacing one another.
+  const update = (updater: PlannerStateUpdater) => {
+    const next = updater(stateRef.current);
+    if (next === stateRef.current) return;
+    stateRef.current = next;
     setState(next);
     persistStudyPlanner(next);
   };
@@ -83,25 +96,34 @@ export function StudyPlannerProvider({
       createdAt: now,
       updatedAt: now,
     };
-    update({ tasks: [...state.tasks, task] });
+    update((current) => ({ tasks: [...current.tasks, task] }));
     return task;
   };
 
   const updateTask = (id: string, patch: Partial<StudyTask>) => {
     const now = new Date().toISOString();
-    update({
-      tasks: state.tasks.map((t) =>
-        t.id === id ? { ...t, ...patch, updatedAt: now } : t
-      ),
+    update((current) => {
+      if (!current.tasks.some((task) => task.id === id)) return current;
+      return {
+        tasks: current.tasks.map((task) =>
+          task.id === id ? { ...task, ...patch, id, updatedAt: now } : task
+        ),
+      };
     });
   };
 
   const deleteTask = (id: string) => {
-    update({ tasks: state.tasks.filter((t) => t.id !== id) });
+    update((current) => {
+      if (!current.tasks.some((task) => task.id === id)) return current;
+      return { tasks: current.tasks.filter((task) => task.id !== id) };
+    });
   };
 
   const markCompleted = (id: string) => {
-    updateTask(id, { status: "completed", completedAt: new Date().toISOString() });
+    updateTask(id, {
+      status: "completed",
+      completedAt: new Date().toISOString(),
+    });
   };
 
   const markPending = (id: string) => {
@@ -109,7 +131,7 @@ export function StudyPlannerProvider({
   };
 
   const markCancelled = (id: string) => {
-    updateTask(id, { status: "cancelled" });
+    updateTask(id, { status: "cancelled", completedAt: undefined });
   };
 
   const value = useMemo<StudyPlannerContextValue>(
