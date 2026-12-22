@@ -87,7 +87,7 @@ export function validateCourseInput(
     errors.units = "Enter credit units.";
   } else {
     const units = Number(unitsRaw);
-    if (!/^\\d+$/.test(unitsRaw) || !Number.isSafeInteger(units) || units <= 0) {
+    if (!/^\d+$/.test(unitsRaw) || !Number.isSafeInteger(units) || units <= 0) {
       errors.units = "Credit units must be a positive whole number.";
     }
   }
