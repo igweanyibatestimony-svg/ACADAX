@@ -22,6 +22,17 @@ export function normaliseTitle(title: string): string {
   return title.trim().replace(/\s+/g, " ");
 }
 
+function isValidCalendarDate(value: string): boolean {
+  if (!DATE_PATTERN.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return (
+    date.getFullYear() === year &&
+    date.getMonth() === month - 1 &&
+    date.getDate() === day
+  );
+}
+
 export function validateStudyTaskInput(
   input: StudyTaskInput,
   existingTasks: StudyTask[]
@@ -41,8 +52,8 @@ export function validateStudyTaskInput(
 
   if (!input.scheduledDate) {
     errors.scheduledDate = "Please pick a study date.";
-  } else if (!DATE_PATTERN.test(input.scheduledDate)) {
-    errors.scheduledDate = "Date must be in YYYY-MM-DD format.";
+  } else if (!isValidCalendarDate(input.scheduledDate)) {
+    errors.scheduledDate = "Please enter a real date in YYYY-MM-DD format.";
   }
 
   if (input.startTime && !TIME_PATTERN.test(input.startTime)) {
@@ -58,13 +69,12 @@ export function validateStudyTaskInput(
     errors.durationMinutes = "Duration must be a positive whole number.";
   }
 
-  // Duplicate prevention: same course + same title + same date
   const duplicate = existingTasks.find(
-    (t) =>
-      t.courseId === input.courseId &&
-      normaliseTitle(t.title).toLowerCase() === title.toLowerCase() &&
-      t.scheduledDate === input.scheduledDate &&
-      t.status !== "cancelled"
+    (task) =>
+      task.courseId === input.courseId &&
+      normaliseTitle(task.title).toLowerCase() === title.toLowerCase() &&
+      task.scheduledDate === input.scheduledDate &&
+      task.status !== "cancelled"
   );
   if (duplicate) {
     errors.title = "You already have this study task for this date.";
