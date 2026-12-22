@@ -3,6 +3,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -179,16 +180,22 @@ function pickErrorMessage(errors: {
   return errors.code ?? errors.title ?? errors.units ?? null;
 }
 
+type StudentStateUpdater = (
+  current: LocalStudentState
+) => LocalStudentState;
+
 export function StudentProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<LocalStudentState>(
     createEmptyStudentState
   );
+  const stateRef = useRef(state);
   const [isHydrated, setIsHydrated] = useState(false);
 
   useEffect(() => {
     let active = true;
     loadState().then((loaded) => {
       if (active) {
+        stateRef.current = loaded;
         setState(loaded);
         setIsHydrated(true);
       }
@@ -198,7 +205,11 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const updateState = (next: LocalStudentState) => {
+  // Keep one synchronous source of truth so rapid and async mutations cannot
+  // calculate their next value from an obsolete render snapshot.
+  const updateState = (updater: StudentStateUpdater) => {
+    const next = updater(stateRef.current);
+    stateRef.current = next;
     setState(next);
     persistState(next);
   };
@@ -218,30 +229,31 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
 
-    updateState({
-      ...state,
+    updateState((current) => ({
+      ...current,
       account,
       isAuthenticated: true,
-    });
+    }));
   };
 
   const saveAcademicProfile = (
     profile: AcademicProfile,
     courses: Course[]
   ) => {
-    updateState({
-      ...state,
+    updateState((current) => ({
+      ...current,
       profile,
       courses: courses.map(normalizeStoredCourse),
-    });
+    }));
   };
 
   const logout = () => {
-    updateState({ ...state, isAuthenticated: false });
+    updateState((current) => ({ ...current, isAuthenticated: false }));
   };
 
   const addCourse = (input: CourseInput): CourseMutationResult => {
-    const errors = validateCourseInput(input, state.courses);
+    const current = stateRef.current;
+    const errors = validateCourseInput(input, current.courses);
     const message = pickErrorMessage(errors);
 
     if (message) {
@@ -255,7 +267,10 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
     }
 
     const course = createCourseFromInput(input, { source: "manual" });
-    updateState({ ...state, courses: [...state.courses, course] });
+    updateState((latest) => ({
+      ...latest,
+      courses: [...latest.courses, course],
+    }));
     return { ok: true, course };
   };
 
@@ -263,7 +278,8 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
     id: string,
     input: CourseInput
   ): Promise<CourseMutationResult> => {
-    const existing = state.courses.find((course) => course.id === id);
+    const initial = stateRef.current;
+    const existing = initial.courses.find((course) => course.id === id);
     if (!existing) {
       return {
         ok: false,
@@ -272,8 +288,10 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
-    const others = state.courses.filter((course) => course.id !== id);
-    const errors = validateCourseInput(input, others);
+    const errors = validateCourseInput(
+      input,
+      initial.courses.filter((course) => course.id !== id)
+    );
     const message = pickErrorMessage(errors);
 
     if (message) {
@@ -299,18 +317,36 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
       await syncCourseCodeInPlanner(id, newCode);
     }
 
-    updateState({
-      ...state,
-      courses: state.courses.map((course) =>
-        course.id === id ? updated : course
-      ),
+    let applied = false;
+    updateState((latest) => {
+      const latestCourse = latest.courses.find((course) => course.id === id);
+      if (!latestCourse) return latest;
+      const latestErrors = validateCourseInput(
+        input,
+        latest.courses.filter((course) => course.id !== id)
+      );
+      if (pickErrorMessage(latestErrors)) return latest;
+      applied = true;
+      return {
+        ...latest,
+        courses: latest.courses.map((course) =>
+          course.id === id ? { ...latestCourse, ...updated } : course
+        ),
+      };
     });
 
+    if (!applied) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        message: "The course changed while this update was being saved. Please review it and try again.",
+      };
+    }
     return { ok: true, course: updated };
   };
 
   const removeCourse = async (id: string): Promise<RemoveCourseResult> => {
-    const existing = state.courses.find((course) => course.id === id);
+    const existing = stateRef.current.courses.find((course) => course.id === id);
     if (!existing) {
       return {
         ok: false,
@@ -324,18 +360,28 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
       return {
         ok: false,
         code: "PLANNER_TASKS_EXIST",
-        message: `Cannot remove ${existing.code} because it is referenced by ${taskCount} Study Planner task${
-          taskCount === 1 ? "" : "s"
-        }.`,
+        message: `Cannot remove ${existing.code} because it is referenced by ${taskCount} Study Planner task${taskCount === 1 ? "" : "s"}.`,
         taskCount,
       };
     }
 
-    updateState({
-      ...state,
-      courses: state.courses.filter((course) => course.id !== id),
+    let removed = false;
+    updateState((latest) => {
+      if (!latest.courses.some((course) => course.id === id)) return latest;
+      removed = true;
+      return {
+        ...latest,
+        courses: latest.courses.filter((course) => course.id !== id),
+      };
     });
-    return { ok: true };
+
+    return removed
+      ? { ok: true }
+      : {
+          ok: false,
+          code: "NOT_FOUND",
+          message: "Course was already removed.",
+        };
   };
 
   const confirmSuggestedCourses = (
@@ -344,41 +390,43 @@ export function StudentProvider({ children }: { children: React.ReactNode }) {
     const added: Course[] = [];
     const skipped: Array<{ code: string; message: string }> = [];
 
-    const existingCodes = new Set(
-      state.courses.map((course) => normalizeCourseCode(course.code))
-    );
-    const batchCodes = new Set<string>();
-
-    for (const item of items) {
-      const code = normalizeCourseCode(item.entry.code);
-
-      if (existingCodes.has(code) || batchCodes.has(code)) {
-        skipped.push({ code, message: `${code} is already registered.` });
-        continue;
-      }
-
-      const title = item.title.trim();
-      const units = item.units;
-
-      if (!title || !Number.isInteger(units) || units <= 0) {
-        skipped.push({
-          code,
-          message: `Provide a valid title and whole-number credit units for ${code}.`,
-        });
-        continue;
-      }
-
-      batchCodes.add(code);
-      const course = createCourseFromInput(
-        { code, title, units: String(units) },
-        { source: "catalogue_confirmed", catalogueEntryId: item.entry.id }
+    updateState((current) => {
+      const existingCodes = new Set(
+        current.courses.map((course) => normalizeCourseCode(course.code))
       );
-      added.push(course);
-    }
+      const batchCodes = new Set<string>();
 
-    if (added.length > 0) {
-      updateState({ ...state, courses: [...state.courses, ...added] });
-    }
+      for (const item of items) {
+        const code = normalizeCourseCode(item.entry.code);
+
+        if (existingCodes.has(code) || batchCodes.has(code)) {
+          skipped.push({ code, message: `${code} is already registered.` });
+          continue;
+        }
+
+        const title = item.title.trim();
+        const units = item.units;
+
+        if (!title || !Number.isInteger(units) || units <= 0) {
+          skipped.push({
+            code,
+            message: `Provide a valid title and whole-number credit units for ${code}.`,
+          });
+          continue;
+        }
+
+        batchCodes.add(code);
+        const course = createCourseFromInput(
+          { code, title, units: String(units) },
+          { source: "catalogue_confirmed", catalogueEntryId: item.entry.id }
+        );
+        added.push(course);
+      }
+
+      return added.length > 0
+        ? { ...current, courses: [...current.courses, ...added] }
+        : current;
+    });
 
     return { added, skipped };
   };
