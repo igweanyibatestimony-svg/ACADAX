@@ -14,11 +14,10 @@ export function StatsBar({ tasks }: StatsBarProps) {
   const stats = useMemo(() => {
     const pending = tasks.filter((t) => t.status === "pending").length;
     const completed = tasks.filter((t) => t.status === "completed").length;
-    const cancelled = tasks.filter((t) => t.status === "cancelled").length;
-    return { pending, completed, cancelled };
+    return { pending, completed };
   }, [tasks]);
 
-  const total = stats.pending + stats.completed + stats.cancelled;
+  const total = stats.pending + stats.completed;
 
   if (total === 0) return null;
 
