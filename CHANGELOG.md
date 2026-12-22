@@ -383,3 +383,23 @@ Current Limitations (Things to fix later)
 · Dashboard stats and "Coming up" are still honest zeros / empty states. They will show real data once Timetable and Assignments exist and are wired in. (Study Planner already produces real data that could be wired to "Study sessions" — see future work.)
 · Typed route casts ("/login" as Href, "/register" as Href) can be removed once Expo Router fully recognizes all routes; currently left as a safety net.
 · Future backend work: Secure authentication with hashed passwords on the server, secure token storage, server-side validation, real PostgreSQL persistence, real ₦3,000 payment verification via backend webhook, architecture ready for 3,000+ students.
+
+
+---
+
+Audit & Reliability Pass — 2026-12-22
+
+What changed:
+- Added GitHub Actions CI to install locked dependencies, run `npx tsc --noEmit`, and run the existing lint command on pushes to main/audit-and-bug-fixes and pull requests into main.
+- Reworked StudentContext mutations to calculate updates from the latest state held in a ref, avoiding stale render snapshots overwriting newer profile/course changes.
+- Reworked StudyPlannerContext mutations the same way so quick task additions, edits, status changes and deletions do not replace one another using stale state.
+- The Planner now waits for persisted tasks to hydrate before displaying controls, preventing a new task from being saved over data that is still loading.
+- Planner day and week calculations now use local calendar dates rather than UTC ISO date slices, avoiding off-by-one-day behaviour in some time zones.
+- Study-task date validation now rejects impossible calendar dates, not just strings that match YYYY-MM-DD.
+- Study-task duration and course credit-unit inputs now reject non-digit formats instead of allowing parseInt/Number coercion to silently accept partial or alternate numeric notation.
+- Removed an unused StudentContext import from the pure profile/course validation module to avoid an unnecessary module dependency.
+
+Validation:
+- Baseline CI passed before source changes.
+- CI runs after the reliability changes are being checked; only completed successful runs are considered verified.
+- This pass does not add backend authentication, cloud persistence, payments, or official ADUN course data.
