@@ -32,7 +32,6 @@ export interface ProfileFormInput {
   semester: Semester | null;
   courses: Course[];
 }
-import { useStudent } from "@/features/profile/StudentContext";
 export interface ProfileSetupFieldErrors {
   faculty?: string;
   department?: string;
