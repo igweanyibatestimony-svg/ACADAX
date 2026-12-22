@@ -52,7 +52,7 @@ export function TaskForm({
 
   const handleSubmit = () => {
     const durationNum = duration.trim()
-      ? parseInt(duration.trim(), 10)
+      ? Number(duration.trim())
       : undefined;
 
     const input = {
