@@ -52,7 +52,9 @@ export function TaskForm({
 
   const handleSubmit = () => {
     const durationNum = duration.trim()
-      ? Number(duration.trim())
+      ? /^\\d+$/.test(duration.trim())
+        ? Number(duration.trim())
+        : Number.NaN
       : undefined;
 
     const input = {
